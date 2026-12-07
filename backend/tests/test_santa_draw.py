@@ -1,6 +1,8 @@
 from app.core.santa_draw import generate_secret_santa_draw
 
 def test_draw_simple():
+    assert generate_secret_santa_draw([{"participant_id": "p1"}, {"participant_id": "p2"}]) is None
+
     participants = [
         {"participant_id": "p1", "name": "Alice", "excluded_participant_ids": []},
         {"participant_id": "p2", "name": "Bob", "excluded_participant_ids": []},

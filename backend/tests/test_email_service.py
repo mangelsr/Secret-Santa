@@ -1,5 +1,6 @@
 from unittest.mock import MagicMock, patch
-from app.services.email_service import EmailService
+from app.services.email_service import EmailService, email_service
+from app.services.ses import ses_service
 from app.core.config import settings
 
 def test_email_service_smtp():
@@ -76,4 +77,39 @@ def test_email_service_escapes_html_and_sanitizes_subject():
         assert "<script>" not in html_body
         assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_body
         assert "Maria &amp; &lt;Bob&gt;" in html_body
+
+
+def test_email_service_ssl_465_and_error_handling_and_ses_client():
+    assert ses_service is email_service
+    service = EmailService()
+
+    with patch("app.services.email_service.boto3.client", return_value="ses-mock") as mock_boto:
+        assert service.ses_client == "ses-mock"
+        assert service.ses_client == "ses-mock"
+        mock_boto.assert_called_once()
+
+    service._ses_client = None
+    with patch("app.services.email_service.settings") as mock_settings, \
+         patch("smtplib.SMTP_SSL") as mock_ssl:
+        mock_settings.SMTP_USER = "test@gmail.com"
+        mock_settings.SMTP_PASSWORD = "secret"
+        mock_settings.SMTP_HOST = "smtp.gmail.com"
+        mock_settings.SMTP_PORT = 465
+        mock_settings.SMTP_FROM_NAME = "Santa"
+
+        mock_server = MagicMock()
+        mock_ssl.return_value.__enter__.return_value = mock_server
+        assert service.send_secret_santa_notification("a@b.com", "A", "B", "G") is True
+        mock_server.login.assert_called_once_with("test@gmail.com", "secret")
+
+        mock_ssl.side_effect = OSError("network down")
+        assert service.send_secret_santa_notification("a@b.com", "A", "B", "G") is False
+
+    with patch("app.services.email_service.settings") as mock_settings:
+        mock_settings.SMTP_USER = ""
+        mock_settings.SMTP_PASSWORD = ""
+        mock_settings.SES_SENDER_EMAIL = "notifications@test.com"
+        service._ses_client = MagicMock()
+        service._ses_client.send_email.side_effect = RuntimeError("SES rejected")
+        assert service.send_secret_santa_notification("a@b.com", "A", "B", "G") is False
 

@@ -461,3 +461,196 @@ def test_health_and_not_found_and_closed_group_guards():
         )
 
 
+def test_remaining_route_edge_cases_and_error_paths():
+    from app.api.routes import _dispatch_assignments_concurrently
+
+    fake_db = InMemoryDynamoDBService()
+    with patch("app.api.routes.db_service", fake_db):
+        # Missing group on register / update / delete / draw -> 404
+        assert (
+            client.post(
+                "/api/v1/groups/missing/participants",
+                json={"name": "Ana", "email": "ana@example.com", "excluded_participant_ids": []},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.put(
+                "/api/v1/groups/missing/participants/p1",
+                headers={"X-Admin-Passcode": "admin123"},
+                json={"name": "Ana", "excluded_participant_ids": []},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.delete(
+                "/api/v1/groups/missing/participants/p1",
+                headers={"X-Admin-Passcode": "admin123"},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.post(
+                "/api/v1/groups/missing/draw",
+                json={"admin_passcode": "admin123"},
+            ).status_code
+            == 404
+        )
+
+        group_id = _create_sample_group(fake_db)
+
+        # Register with blank edit_passcode & update with blank email (validator coverage)
+        p1 = client.post(
+            f"/api/v1/groups/{group_id}/participants",
+            json={
+                "name": "Ana",
+                "email": "ana@example.com",
+                "excluded_participant_ids": [],
+                "edit_passcode": "   ",
+            },
+        )
+        assert p1.status_code == 201
+        pid1 = p1.json()["participant_id"]
+
+        # Update missing participant -> 404
+        assert (
+            client.put(
+                f"/api/v1/groups/{group_id}/participants/missing",
+                headers={"X-Admin-Passcode": "admin123"},
+                json={"name": "Ana", "excluded_participant_ids": []},
+            ).status_code
+            == 404
+        )
+
+        # Wrong passcode on participant update increments failed attempts, then valid passcode resets them
+        bad_put = client.put(
+            f"/api/v1/groups/{group_id}/participants/{pid1}",
+            headers={"X-Edit-Passcode": "wrong"},
+            json={"name": "Ana", "email": "  ", "excluded_participant_ids": []},
+        )
+        assert bad_put.status_code == 401
+        assert fake_db.groups[group_id]["failed_passcode_attempts"] == 1
+
+        ok_put = client.put(
+            f"/api/v1/groups/{group_id}/participants/{pid1}",
+            headers={"X-Admin-Passcode": "admin123"},
+            json={"name": "Ana", "email": "   ", "excluded_participant_ids": []},
+        )
+        assert ok_put.status_code == 200
+        assert fake_db.groups[group_id]["failed_passcode_attempts"] == 0
+
+        # Draw with < 3 participants -> 400
+        too_few = client.post(
+            f"/api/v1/groups/{group_id}/draw",
+            json={"admin_passcode": "admin123"},
+        )
+        assert too_few.status_code == 400
+
+        # Register 2 more participants; make draw impossible via exclusions -> 400
+        p2 = client.post(
+            f"/api/v1/groups/{group_id}/participants",
+            json={"name": "Bob", "email": "bob@example.com", "excluded_participant_ids": []},
+        ).json()
+        p3 = client.post(
+            f"/api/v1/groups/{group_id}/participants",
+            json={"name": "Charlie", "email": "charlie@example.com", "excluded_participant_ids": []},
+        ).json()
+
+        # Duplicate email on update -> 400
+        dup_put = client.put(
+            f"/api/v1/groups/{group_id}/participants/{pid1}",
+            headers={"X-Admin-Passcode": "admin123"},
+            json={"name": "Ana", "email": "bob@example.com", "excluded_participant_ids": []},
+        )
+        assert dup_put.status_code == 400
+
+        # Update exclusions so Ana cannot gift anyone -> impossible draw -> 400
+        client.put(
+            f"/api/v1/groups/{group_id}/participants/{pid1}",
+            headers={"X-Admin-Passcode": "admin123"},
+            json={
+                "name": "Ana",
+                "excluded_participant_ids": [p2["participant_id"], p3["participant_id"]],
+            },
+        )
+        impossible = client.post(
+            f"/api/v1/groups/{group_id}/draw",
+            json={"admin_passcode": "admin123"},
+        )
+        assert impossible.status_code == 400
+
+        # Unsupported status -> 400
+        fake_db.groups[group_id]["status"] = "UNKNOWN"
+        assert (
+            client.post(
+                f"/api/v1/groups/{group_id}/draw",
+                json={"admin_passcode": "admin123"},
+            ).status_code
+            == 400
+        )
+
+        # Concurrent begin_draw / acquire_retry_draw conflicts -> 409
+        fake_db.groups[group_id]["status"] = "OPEN"
+        client.put(
+            f"/api/v1/groups/{group_id}/participants/{pid1}",
+            headers={"X-Admin-Passcode": "admin123"},
+            json={"name": "Ana", "excluded_participant_ids": []},
+        )
+        with patch.object(fake_db, "begin_draw", side_effect=DrawAlreadyInProgressError("busy")):
+            assert (
+                client.post(
+                    f"/api/v1/groups/{group_id}/draw",
+                    json={"admin_passcode": "admin123"},
+                ).status_code
+                == 409
+            )
+
+        fake_db.groups[group_id]["status"] = "DRAW_PARTIAL"
+        with patch.object(fake_db, "acquire_retry_draw", side_effect=DrawAlreadyInProgressError("busy")):
+            assert (
+                client.post(
+                    f"/api/v1/groups/{group_id}/draw",
+                    json={"admin_passcode": "admin123"},
+                ).status_code
+                == 409
+            )
+
+        # ParticipantNotFoundError raised during update -> 404
+        fake_db.groups[group_id]["status"] = "OPEN"
+        with patch.object(fake_db, "update_participant", side_effect=ParticipantNotFoundError("gone")):
+            assert (
+                client.put(
+                    f"/api/v1/groups/{group_id}/participants/{pid1}",
+                    headers={"X-Admin-Passcode": "admin123"},
+                    json={"name": "Ana", "excluded_participant_ids": []},
+                ).status_code
+                == 404
+            )
+
+        # Dispatch helper edge cases: empty list, missing participant, future exception
+        assert _dispatch_assignments_concurrently(group_id, "G", [], {}, "now") == (0, 0)
+        with patch("app.api.routes.email_service.send_secret_santa_notification", side_effect=RuntimeError("boom")), \
+             patch.object(fake_db, "update_assignment_status") as mock_update_status:
+            sent, failed = _dispatch_assignments_concurrently(
+                group_id,
+                "G",
+                [("missing", "p2"), ("p1", "p2")],
+                {"p1": {"name": "A", "email": "a@b.com"}, "p2": {"name": "B", "email": "b@b.com"}},
+                "now",
+            )
+            assert (sent, failed) == (0, 2)
+            mock_update_status.assert_called_once_with(group_id, "missing", "FAILED", "now")
+
+        # Exception inside _dispatch_assignments_concurrently reverts group to DRAW_PARTIAL
+        fake_db.groups[group_id]["status"] = "OPEN"
+        with patch("app.api.routes._dispatch_assignments_concurrently", side_effect=RuntimeError("crash")):
+            try:
+                client.post(
+                    f"/api/v1/groups/{group_id}/draw",
+                    json={"admin_passcode": "admin123"},
+                )
+            except RuntimeError:
+                pass
+        assert fake_db.groups[group_id]["status"] == "DRAW_PARTIAL"
+
+
