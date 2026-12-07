@@ -1,6 +1,6 @@
 # Secret Santa Backend 🐍⚙️
 
-Serverless Backend written in **FastAPI** and packaged for **AWS Lambda** using **Mangum** and **Open Serverless (`osls` v4)**.
+Serverless Backend written in **FastAPI** and packaged as an **AWS Lambda** container image (`Python 3.14`) using **Mangum** and **Open Serverless (`osls` v4)**.
 
 ---
 
@@ -8,7 +8,9 @@ Serverless Backend written in **FastAPI** and packaged for **AWS Lambda** using 
 
 * **FastAPI:** Asynchronous web framework for building the RESTful API.
 * **Mangum:** ASGI adapter to run FastAPI inside AWS Lambda.
-* **Boto3:** AWS SDK for **DynamoDB** operations and transactional emails via **AWS SES**.
+* **Boto3:** AWS SDK for **DynamoDB** operations, **AWS SSM Parameter Store** secret resolution (`SMTP_PASSWORD_PARAM`), and transactional emails via **AWS SES**.
+* **Email Dispatch (`app/services/email_service.py`):** Supports **Gmail / SMTP** (with password loaded from env or SSM `SecureString`) and **AWS SES**.
+* **Security (`app/core/security.py`):** Passcode hashing/verification, email masking in public responses, and passcode brute-force lockout (`MAX_PASSCODE_ATTEMPTS`, `PASSCODE_LOCKOUT_SECONDS`).
 * **Pydantic:** Data validation and settings management using Python type annotations.
 * **Open Serverless (`osls` v4):** Infrastructure as Code definition (`serverless.yml`).
 
@@ -32,7 +34,7 @@ The draw engine solves historical exclusion constraints using a **Randomized Bac
 | `POST` | `/api/v1/groups` | Create a new Christmas group with an admin passcode |
 | `GET` | `/api/v1/groups/{group_id}` | Get group details and public list of participants (emails masked) |
 | `POST` | `/api/v1/groups/{group_id}/participants` | Register a participant specifying historical exclusions and optional edit PIN |
-| `PUT` | `/api/v1/groups/{group_id}/participants/{participant_id}` | Update a participant (Requires `X-Admin-Passcode` or personal edit PIN) |
+| `PUT` | `/api/v1/groups/{group_id}/participants/{participant_id}` | Update a participant (Requires `X-Admin-Passcode` or personal `X-Edit-Passcode`) |
 | `DELETE` | `/api/v1/groups/{group_id}/participants/{participant_id}` | Remove a participant (Requires `X-Admin-Passcode` header) |
 | `POST` | `/api/v1/groups/{group_id}/draw` | Execute secret draw (or retry pending emails) via SMTP / AWS SES |
 | `GET` | `/api/v1/health` | Lambda service healthcheck |
@@ -48,9 +50,7 @@ uv sync
 # 2. Run local FastAPI dev server
 uv run uvicorn app.main:app --reload --port 8000
 
-# 3. Run draw algorithm unit tests
-uv run python tests/test_santa_draw.py
-# or using pytest
+# 3. Run backend unit test suite (draw engine, routes, security, email service)
 uv run pytest
 ```
 
@@ -58,7 +58,15 @@ uv run pytest
 
 ## 🚀 AWS Deployment
 
+Prefer running `../deploy.sh` from the repository root. If deploying the backend manually:
+
 ```bash
+uv sync
+uv export --no-dev --no-hashes -o requirements.txt
+uv run pytest
 pnpm install
-pnpm exec osls deploy --stage dev
+
+export BUILDX_NO_DEFAULT_ATTESTATIONS=1
+export DOCKER_DEFAULT_PLATFORM="linux/amd64"
+pnpm exec osls deploy --stage dev --region us-east-1
 ```
