@@ -256,8 +256,13 @@ if [ -n "$SMTP_USER" ]; then
         SSM_PARAM_NAME="/santa-secreto/${STAGE}/smtp-password"
         log_info "Storing SMTP password securely in AWS SSM Parameter Store (${SSM_PARAM_NAME})..."
         export SMTP_PASSWORD
-        python3 -c 'import json, os, sys; print(json.dumps({"Name": sys.argv[1], "Value": os.environ["SMTP_PASSWORD"], "Type": "SecureString", "Overwrite": True}))' "$SSM_PARAM_NAME" \
-            | aws ssm put-parameter --region "$REGION" --cli-input-json file:///dev/stdin >/dev/null
+        SSM_JSON_TMP=$(mktemp)
+        chmod 600 "$SSM_JSON_TMP"
+        trap 'rm -f "$SSM_JSON_TMP"' EXIT
+        python3 -c 'import json, os, sys; print(json.dumps({"Name": sys.argv[1], "Value": os.environ["SMTP_PASSWORD"], "Type": "SecureString", "Overwrite": True}))' "$SSM_PARAM_NAME" > "$SSM_JSON_TMP"
+        aws ssm put-parameter --region "$REGION" --cli-input-json "file://${SSM_JSON_TMP}" >/dev/null
+        rm -f "$SSM_JSON_TMP"
+        trap - EXIT
     fi
     DEPLOY_PARAMS="$DEPLOY_PARAMS --param=\"smtp-user=$SMTP_USER\" --param=\"smtp-host=$SMTP_HOST\" --param=\"smtp-port=$SMTP_PORT\" --param=\"smtp-from-name=$SMTP_FROM_NAME\""
 fi
@@ -270,6 +275,24 @@ fi
 
 log_info "Executing '$OSLS_CMD deploy $DEPLOY_PARAMS'..."
 eval "$OSLS_CMD deploy $DEPLOY_PARAMS"
+
+ECR_REPO="serverless-santa-secreto-app-${STAGE}"
+ECR_LIFECYCLE_POLICY='{"rules":[{"rulePriority":1,"description":"Keep only the most recent untagged image (previous deployment)","selection":{"tagStatus":"untagged","countType":"imageCountMoreThan","countNumber":1},"action":{"type":"expire"}}]}'
+log_info "Configuring ECR lifecycle policy on ${ECR_REPO} (keep latest + previous image)..."
+if aws ecr put-lifecycle-policy --region "$REGION" --repository-name "$ECR_REPO" --lifecycle-policy-text "$ECR_LIFECYCLE_POLICY" >/dev/null 2>&1; then
+    log_success "ECR lifecycle policy applied to ${ECR_REPO}."
+    OLD_DIGESTS=$(aws ecr describe-images --region "$REGION" --repository-name "$ECR_REPO" --filter tagStatus=UNTAGGED --query "sort_by(imageDetails, &imagePushedAt)[:-1].imageDigest" --output text 2>/dev/null || echo "")
+    if [ -n "$OLD_DIGESTS" ] && [ "$OLD_DIGESTS" != "None" ]; then
+        IMAGE_IDS=""
+        for digest in $OLD_DIGESTS; do
+            IMAGE_IDS="$IMAGE_IDS imageDigest=$digest"
+        done
+        log_info "Pruning older untagged ECR images in ${ECR_REPO}..."
+        aws ecr batch-delete-image --region "$REGION" --repository-name "$ECR_REPO" --image-ids $IMAGE_IDS >/dev/null 2>&1 && log_success "Older untagged ECR images pruned." || log_warning "Could not prune some older ECR images."
+    fi
+else
+    log_warning "Could not configure ECR lifecycle policy on ${ECR_REPO}."
+fi
 
 log_step "4. Querying Deployed API Gateway URL & Building Frontend"
 STACK_NAME="santa-secreto-app-${STAGE}"
