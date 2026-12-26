@@ -9,6 +9,8 @@ import RegisterModal from '../src/components/RegisterModal.jsx';
 import EditParticipantModal from '../src/components/EditParticipantModal.jsx';
 import DeleteParticipantModal from '../src/components/DeleteParticipantModal.jsx';
 import AdminDrawModal from '../src/components/AdminDrawModal.jsx';
+import ExportExcelModal from '../src/components/ExportExcelModal.jsx';
+import ImportExcelModal from '../src/components/ImportExcelModal.jsx';
 
 vi.mock('../src/services/api.js', () => ({
   createGroup: vi.fn(),
@@ -17,6 +19,10 @@ vi.mock('../src/services/api.js', () => ({
   removeParticipant: vi.fn(),
   executeDraw: vi.fn(),
   getGroupDetails: vi.fn(),
+  exportGroupExcel: vi.fn(),
+  downloadExcelTemplate: vi.fn(),
+  importGroupExcel: vi.fn(),
+  triggerFileDownload: vi.fn(),
 }));
 
 beforeEach(() => {
@@ -378,5 +384,135 @@ test('AdminDrawModal handles OPEN and DRAW_PARTIAL retry modes, errors, and clos
     expect(api.executeDraw).toHaveBeenLastCalledWith('g-1', 'admin123');
     expect(onDrawSuccess).toHaveBeenCalledWith({ status: 'CLOSED', emails_sent: 3, total_participants: 3 });
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+});
+
+test('ExportExcelModal renders OPEN and CLOSED descriptions, handles errors, and downloads file', async () => {
+  const onClose = vi.fn();
+  const onExportSuccess = vi.fn();
+
+  const { rerender, container } = render(
+    <ExportExcelModal
+      isOpen={false}
+      onClose={onClose}
+      groupId="g-1"
+      groupName="Navidad 2026"
+      groupStatus="OPEN"
+      onExportSuccess={onExportSuccess}
+    />,
+  );
+  expect(container.firstChild).toBeNull();
+
+  rerender(
+    <ExportExcelModal
+      isOpen={true}
+      onClose={onClose}
+      groupId="g-1"
+      groupName="Navidad 2026"
+      groupStatus="OPEN"
+      onExportSuccess={onExportSuccess}
+    />,
+  );
+  expect(screen.getByText(/participantes actuales de/)).toBeInTheDocument();
+
+  rerender(
+    <ExportExcelModal
+      isOpen={true}
+      onClose={onClose}
+      groupId="g-1"
+      groupName="Navidad 2026"
+      groupStatus="CLOSED"
+      onExportSuccess={onExportSuccess}
+    />,
+  );
+  expect(screen.getByText(/y el amigo secreto asignado en este sorteo/)).toBeInTheDocument();
+
+  fireEvent.change(screen.getByPlaceholderText('Ingresa la clave del organizador para descargar'), {
+    target: { value: 'wrong' },
+  });
+  api.exportGroupExcel.mockRejectedValueOnce(new Error('Clave incorrecta'));
+  fireEvent.submit(screen.getByRole('button', { name: /Descargar .xlsx/ }).closest('form'));
+  expect(await screen.findByText(/Clave incorrecta/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+
+  const blob = new Blob(['data']);
+  api.exportGroupExcel.mockResolvedValueOnce({ blob, filename: 'Navidad_2026_participantes.xlsx' });
+  fireEvent.change(screen.getByPlaceholderText('Ingresa la clave del organizador para descargar'), {
+    target: { value: 'admin123' },
+  });
+  fireEvent.submit(screen.getByRole('button', { name: /Descargar .xlsx/ }).closest('form'));
+
+  await waitFor(() => {
+    expect(api.exportGroupExcel).toHaveBeenLastCalledWith('g-1', 'admin123');
+    expect(api.triggerFileDownload).toHaveBeenCalledWith(blob, 'Navidad_2026_participantes.xlsx');
+    expect(onExportSuccess).toHaveBeenCalledWith('Navidad_2026_participantes.xlsx');
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+});
+
+test('ImportExcelModal validates file, downloads template, and submits Excel upload', async () => {
+  const onClose = vi.fn();
+  const onImportSuccess = vi.fn();
+
+  const { rerender, container } = render(
+    <ImportExcelModal
+      isOpen={false}
+      onClose={onClose}
+      groupId="g-2"
+      onImportSuccess={onImportSuccess}
+    />,
+  );
+  expect(container.firstChild).toBeNull();
+
+  rerender(
+    <ImportExcelModal
+      isOpen={true}
+      onClose={onClose}
+      groupId="g-2"
+      onImportSuccess={onImportSuccess}
+    />,
+  );
+
+  // Submit without file shows validation error
+  fireEvent.change(screen.getByPlaceholderText('Ingresa la clave del organizador'), {
+    target: { value: 'admin123' },
+  });
+  fireEvent.submit(screen.getByRole('button', { name: /Importar Participantes/ }).closest('form'));
+  expect(await screen.findByText(/Selecciona un archivo Excel/)).toBeInTheDocument();
+
+  // Download template
+  const tplBlob = new Blob(['tpl']);
+  api.downloadExcelTemplate.mockResolvedValueOnce({ blob: tplBlob, filename: 'plantilla-santa-secreto.xlsx' });
+  fireEvent.click(screen.getByRole('button', { name: /Descargar plantilla de ejemplo/ }));
+  await waitFor(() => {
+    expect(api.triggerFileDownload).toHaveBeenCalledWith(tplBlob, 'plantilla-santa-secreto.xlsx');
+  });
+
+  // Select file & handle backend error then success
+  const file = new File(['excel'], 'familia.xlsx', {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  fireEvent.change(screen.getByLabelText(/Archivo Excel/), { target: { files: [file] } });
+  expect(screen.getByText(/familia.xlsx/)).toBeInTheDocument();
+
+  api.importGroupExcel.mockRejectedValueOnce(new Error('Columna faltante'));
+  fireEvent.submit(screen.getByRole('button', { name: /Importar Participantes/ }).closest('form'));
+  expect(await screen.findByText(/Columna faltante/)).toBeInTheDocument();
+
+  api.importGroupExcel.mockResolvedValueOnce({
+    message: 'Se importaron 4 participantes (4 nuevos, 0 actualizados).',
+    created_count: 4,
+    updated_count: 0,
+    total_imported: 4,
+  });
+  fireEvent.submit(screen.getByRole('button', { name: /Importar Participantes/ }).closest('form'));
+  await waitFor(() => {
+    expect(api.importGroupExcel).toHaveBeenLastCalledWith('g-2', file, 'admin123');
+    expect(onImportSuccess).toHaveBeenCalledWith(
+      expect.objectContaining({ created_count: 4, total_imported: 4 }),
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

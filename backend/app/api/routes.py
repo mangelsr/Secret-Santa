@@ -1,11 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+import re
 import secrets
 import time
 from typing import Dict, List, Optional, Tuple
+import unicodedata
 import uuid
 
-from fastapi import APIRouter, Header, HTTPException, status
+from fastapi import APIRouter, File, Header, HTTPException, Response, UploadFile, status
 
 from app.core.config import settings
 from app.core.santa_draw import generate_secret_santa_draw
@@ -15,6 +17,7 @@ from app.schemas.models import (
     ExecuteDrawRequest,
     GroupPublicResponse,
     GroupWithParticipantsResponse,
+    ImportParticipantsResponse,
     ParticipantPublicResponse,
     RegisterParticipantRequest,
     UpdateParticipantRequest,
@@ -27,6 +30,14 @@ from app.services.dynamodb import (
     db_service,
 )
 from app.services.email_service import email_service
+from app.services.excel_service import (
+    EXCEL_MEDIA_TYPE,
+    MAX_IMPORT_BYTES,
+    ExcelImportError,
+    generate_participants_workbook,
+    generate_template_workbook,
+    parse_participants_workbook,
+)
 
 router = APIRouter(prefix="/api/v1")
 
@@ -457,6 +468,139 @@ def execute_group_draw(group_id: str, payload: ExecuteDrawRequest):
         "emails_sent": total_sent,
         "emails_failed": failed_now,
     }
+
+
+def _safe_filename_slug(name: str, fallback: str) -> str:
+    normalized = unicodedata.normalize("NFKD", name or "")
+    ascii_only = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", ascii_only).strip("_")
+    return slug or fallback
+
+
+@router.get("/excel/template")
+def download_excel_template():
+    xlsx_bytes = generate_template_workbook()
+    return Response(
+        content=xlsx_bytes,
+        media_type=EXCEL_MEDIA_TYPE,
+        headers={"Content-Disposition": 'attachment; filename="plantilla-santa-secreto.xlsx"'},
+    )
+
+
+@router.get("/groups/{group_id}/export")
+def export_group_excel(
+    group_id: str,
+    x_admin_passcode: Optional[str] = Header(None),
+):
+    group = db_service.get_group(group_id)
+    if not group:
+        raise HTTPException(status_code=404, detail="Group not found")
+
+    _verify_group_admin_passcode(group, x_admin_passcode)
+
+    if group["status"] == "DRAWING":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A draw execution is currently in progress. Please try again in a moment.",
+        )
+
+    participants = db_service.get_participants(group_id)
+    assignments = (
+        db_service.get_assignments(group_id)
+        if group["status"] in ("CLOSED", "DRAW_PARTIAL")
+        else None
+    )
+
+    xlsx_bytes = generate_participants_workbook(
+        group_name=group["name"],
+        participants=participants,
+        assignments=assignments,
+    )
+    slug = _safe_filename_slug(group["name"], group_id)
+    return Response(
+        content=xlsx_bytes,
+        media_type=EXCEL_MEDIA_TYPE,
+        headers={"Content-Disposition": f'attachment; filename="{slug}_participantes.xlsx"'},
+    )
+
+
+@router.post("/groups/{group_id}/import", response_model=ImportParticipantsResponse)
+def import_group_excel(
+    group_id: str,
+    file: UploadFile = File(...),
+    x_admin_passcode: Optional[str] = Header(None),
+):
+    group = db_service.get_group(group_id)
+    if not group:
+        raise HTTPException(status_code=404, detail="Group not found")
+
+    _verify_group_admin_passcode(group, x_admin_passcode)
+
+    if group["status"] != "OPEN":
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot import participants into a closed group",
+        )
+
+    file_bytes = file.file.read(MAX_IMPORT_BYTES + 1)
+    if len(file_bytes) > MAX_IMPORT_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail="El archivo Excel supera el tamaño máximo permitido (2 MB).",
+        )
+
+    existing_participants = db_service.get_participants(group_id)
+    try:
+        operations = parse_participants_workbook(file_bytes, existing_participants)
+    except ExcelImportError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    now_iso = _utc_now_iso()
+    created_count = 0
+    updated_count = 0
+
+    for op in operations:
+        try:
+            if op.mode == "create":
+                db_service.add_participant(
+                    group_id=group_id,
+                    participant_id=op.participant_id,
+                    name=op.name,
+                    email=op.email,
+                    excluded_participant_ids=op.excluded_participant_ids,
+                    created_at=now_iso,
+                )
+                created_count += 1
+            else:
+                db_service.update_participant(
+                    group_id=group_id,
+                    participant_id=op.participant_id,
+                    name=op.name,
+                    email=op.email,
+                    excluded_participant_ids=op.excluded_participant_ids,
+                    old_email=op.old_email or op.email,
+                    updated_at=now_iso,
+                )
+                updated_count += 1
+        except GroupClosedError as exc:
+            raise HTTPException(
+                status_code=400, detail="Cannot import participants into a closed group"
+            ) from exc
+        except DuplicateEmailError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Duplicate email detected during import: {op.email}",
+            ) from exc
+        except ParticipantNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Participant not found") from exc
+
+    total = created_count + updated_count
+    return ImportParticipantsResponse(
+        message=f"Se importaron {total} participantes ({created_count} nuevos, {updated_count} actualizados).",
+        created_count=created_count,
+        updated_count=updated_count,
+        total_imported=total,
+    )
 
 
 @router.get("/health")

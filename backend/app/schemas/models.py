@@ -64,3 +64,9 @@ class GroupWithParticipantsResponse(GroupPublicResponse):
 
 class ExecuteDrawRequest(BaseModel):
     admin_passcode: str = Field(..., description="Admin passcode to authorize the draw")
+
+class ImportParticipantsResponse(BaseModel):
+    message: str
+    created_count: int
+    updated_count: int
+    total_imported: int

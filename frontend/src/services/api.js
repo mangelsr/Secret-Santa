@@ -112,3 +112,83 @@ export async function removeParticipant(groupId, participantId, adminPasscode) {
   }
   return true;
 }
+
+function extractFilename(response, fallback) {
+  const disposition = response.headers?.get?.('Content-Disposition') || '';
+  const match = disposition.match(/filename="?([^";\n]+)"?/i);
+  return match?.[1] || fallback;
+}
+
+/**
+ * Triggers a browser file download for a Blob.
+ */
+export function triggerFileDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Exports group participants, real emails, and exclusions (including this year's draw assignment) as an .xlsx file.
+ */
+export async function exportGroupExcel(groupId, adminPasscode) {
+  const headers = {};
+  if (adminPasscode) {
+    headers['X-Admin-Passcode'] = adminPasscode;
+  }
+  const response = await fetch(`${API_BASE_URL}/groups/${groupId}/export`, {
+    method: 'GET',
+    headers
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.detail || 'Error al exportar el archivo Excel');
+  }
+  return {
+    blob: await response.blob(),
+    filename: extractFilename(response, `${groupId}_participantes.xlsx`)
+  };
+}
+
+/**
+ * Downloads a blank Excel template (.xlsx) for importing participants.
+ */
+export async function downloadExcelTemplate() {
+  const response = await fetch(`${API_BASE_URL}/excel/template`);
+  if (!response.ok) {
+    throw new Error('Error al descargar la plantilla Excel');
+  }
+  return {
+    blob: await response.blob(),
+    filename: extractFilename(response, 'plantilla-santa-secreto.xlsx')
+  };
+}
+
+/**
+ * Imports participants and exclusions from an .xlsx file into an OPEN group (Admin action).
+ */
+export async function importGroupExcel(groupId, file, adminPasscode) {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  const headers = {};
+  if (adminPasscode) {
+    headers['X-Admin-Passcode'] = adminPasscode;
+  }
+
+  const response = await fetch(`${API_BASE_URL}/groups/${groupId}/import`, {
+    method: 'POST',
+    headers,
+    body: formData
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.detail || 'Error al importar el archivo Excel');
+  }
+  return await response.json();
+}

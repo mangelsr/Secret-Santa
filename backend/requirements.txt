@@ -8,9 +8,9 @@ anyio==4.16.0
     # via
     #   fastapi
     #   starlette
-boto3==1.44.19
+boto3==1.45.8
     # via santa-secreto-backend
-botocore==1.44.19
+botocore==1.45.8
     # via
     #   boto3
     #   s3transfer
@@ -18,9 +18,11 @@ dnspython==2.9.2
     # via email-validator
 email-validator==2.4.0
     # via pydantic
-fastapi==0.165.2
+et-xmlfile==2.0.0
+    # via openpyxl
+fastapi==0.168.5
     # via santa-secreto-backend
-idna==3.21
+idna==3.22
     # via
     #   anyio
     #   email-validator
@@ -30,7 +32,9 @@ jmespath==1.1.0
     #   botocore
 mangum==0.22.0
     # via santa-secreto-backend
-opentelemetry-api==1.46.1
+openpyxl==3.1.5
+    # via santa-secreto-backend
+opentelemetry-api==1.46.2
     # via fastapi
 pydantic==2.14.4
     # via
@@ -38,13 +42,13 @@ pydantic==2.14.4
     #   santa-secreto-backend
 pydantic-core==2.50.5
     # via pydantic
-python-dateutil==2.9.0.post0
+python-dateutil==4.0.0
     # via botocore
-s3transfer==0.19.3
+python-multipart==0.0.37
+    # via santa-secreto-backend
+s3transfer==0.19.5
     # via boto3
-six==1.17.0
-    # via python-dateutil
-starlette==1.10.0
+starlette==1.11.2
     # via fastapi
 typing-extensions==4.16.0
     # via
@@ -59,5 +63,7 @@ typing-inspection==0.4.5
     # via
     #   fastapi
     #   pydantic
-urllib3==2.8.0
+tzdata==2026.6
+    # via python-dateutil
+urllib3==2.8.1
     # via botocore

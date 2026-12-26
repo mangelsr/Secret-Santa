@@ -66,6 +66,11 @@ const FAQS = [
     answer:
       'Revisa tu bandeja de Correo no deseado (Spam) o la pestaña de Promociones. También confirma con el organizador que tu correo esté escrito correctamente en la lista del grupo.',
   },
+  {
+    question: '¿Cómo reutilizo los participantes y exclusiones para el próximo año?',
+    answer:
+      'Una vez finalizado el sorteo, el organizador puede hacer clic en "📥 Exportar Excel" (con su clave de administrador) para descargar un archivo .xlsx con los participantes, sus correos reales, sus exclusiones previas y la persona que les tocó en este sorteo. El próximo año basta con crear un grupo nuevo y usar "📤 Importar Excel" para cargar ese archivo.',
+  },
 ];
 
 /**

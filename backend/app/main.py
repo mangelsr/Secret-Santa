@@ -17,6 +17,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-Admin-Passcode", "X-Edit-Passcode"],
+    expose_headers=["Content-Disposition"],
 )
 
 app.include_router(router)

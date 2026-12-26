@@ -12,6 +12,10 @@ vi.mock('../src/services/api.js', () => ({
   updateParticipant: vi.fn(),
   removeParticipant: vi.fn(),
   executeDraw: vi.fn(),
+  exportGroupExcel: vi.fn(),
+  downloadExcelTemplate: vi.fn(),
+  importGroupExcel: vi.fn(),
+  triggerFileDownload: vi.fn(),
 }));
 
 beforeEach(() => {
@@ -202,4 +206,60 @@ test('App syncs group from ?group= query, hashchange events, DRAWING state, and 
     vi.advanceTimersByTime(4500);
   });
   expect(screen.queryByText(/¡Grupo creado exitosamente!/)).not.toBeInTheDocument();
+});
+
+test('App opens Excel import from empty OPEN group and Excel export from CLOSED group', async () => {
+  let serverGroup = {
+    group_id: 'g-xl',
+    name: 'Navidad Excel',
+    admin_email: 'ad***@b.com',
+    status: 'OPEN',
+    participants: [],
+  };
+  api.getGroupDetails.mockImplementation(async () => ({ ...serverGroup }));
+  window.location.hash = 'g-xl';
+
+  render(<App />);
+  expect(await screen.findByText('Navidad Excel')).toBeInTheDocument();
+
+  // Open ImportExcelModal from empty-state CTA and import 3 participants
+  fireEvent.click(screen.getByRole('button', { name: /Importar desde Excel/ }));
+  const file = new File(['xlsx'], '2026.xlsx', {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  fireEvent.change(screen.getByLabelText(/Archivo Excel/), { target: { files: [file] } });
+  fireEvent.change(screen.getByPlaceholderText('Ingresa la clave del organizador'), {
+    target: { value: '1234' },
+  });
+  api.importGroupExcel.mockResolvedValueOnce({
+    message: 'Se importaron 3 participantes (3 nuevos, 0 actualizados).',
+    created_count: 3,
+    updated_count: 0,
+    total_imported: 3,
+  });
+  serverGroup = {
+    ...serverGroup,
+    status: 'CLOSED',
+    participants: [
+      { participant_id: 'p1', name: 'Ana', email: 'an***@b.com', excluded_participant_ids: ['p2'] },
+      { participant_id: 'p2', name: 'Bob', email: 'bo***@b.com', excluded_participant_ids: ['p3'] },
+      { participant_id: 'p3', name: 'Carlos', email: 'ca***@b.com', excluded_participant_ids: ['p1'] },
+    ],
+  };
+  fireEvent.submit(screen.getByRole('button', { name: /Importar Participantes/ }).closest('form'));
+
+  expect(await screen.findByText(/Se importaron 3 participantes/)).toBeInTheDocument();
+  expect(await screen.findByText(/Miembros Inscritos \(3\)/)).toBeInTheDocument();
+
+  // Export Excel from CLOSED group
+  const blob = new Blob(['out']);
+  api.exportGroupExcel.mockResolvedValueOnce({ blob, filename: 'Navidad_Excel_participantes.xlsx' });
+  fireEvent.click(screen.getByRole('button', { name: /Exportar Excel/ }));
+  fireEvent.change(screen.getByPlaceholderText('Ingresa la clave del organizador para descargar'), {
+    target: { value: '1234' },
+  });
+  fireEvent.submit(screen.getByRole('button', { name: /Descargar .xlsx/ }).closest('form'));
+
+  expect(await screen.findByText(/Excel descargado: Navidad_Excel_participantes.xlsx/)).toBeInTheDocument();
+  expect(api.triggerFileDownload).toHaveBeenCalledWith(blob, 'Navidad_Excel_participantes.xlsx');
 });

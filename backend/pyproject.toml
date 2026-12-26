@@ -9,6 +9,8 @@ dependencies = [
     "mangum>=0.17.0",
     "pydantic[email]>=2.4.2",
     "boto3>=1.28.60",
+    "openpyxl>=3.1.5",
+    "python-multipart>=0.0.37",
 ]
 
 [dependency-groups]

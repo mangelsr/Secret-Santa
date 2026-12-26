@@ -2,10 +2,14 @@ import { expect, test } from 'vitest';
 
 import {
   createGroup,
+  downloadExcelTemplate,
   executeDraw,
+  exportGroupExcel,
   getGroupDetails,
+  importGroupExcel,
   registerParticipant,
   removeParticipant,
+  triggerFileDownload,
   updateParticipant,
 } from '../src/services/api.js';
 
@@ -196,4 +200,101 @@ test('getGroupDetails and executeDraw propagate responses and errors', async () 
       await expect(executeDraw('g-1', 'admin123')).rejects.toThrow('Error al ejecutar el sorteo');
     },
   );
+});
+
+test('exportGroupExcel, downloadExcelTemplate, importGroupExcel, and triggerFileDownload work and propagate errors', async () => {
+  await withMockFetch(
+    async (url, init) => {
+      expect(url).toBe('http://localhost:8000/api/v1/groups/g-1/export');
+      expect(init.method).toBe('GET');
+      expect(init.headers['X-Admin-Passcode']).toBe('admin123');
+      return new Response(new Blob(['xlsx-bytes']), {
+        status: 200,
+        headers: { 'Content-Disposition': 'attachment; filename="Familia_participantes.xlsx"' },
+      });
+    },
+    async () => {
+      const res = await exportGroupExcel('g-1', 'admin123');
+      expect(res.filename).toBe('Familia_participantes.xlsx');
+      expect(res.blob).toBeInstanceOf(Blob);
+    },
+  );
+
+  await withMockFetch(
+    async () => new Response(JSON.stringify({ detail: 'Incorrect admin passcode' }), { status: 401 }),
+    async () => {
+      await expect(exportGroupExcel('g-1', 'bad')).rejects.toThrow('Incorrect admin passcode');
+    },
+  );
+
+  await withMockFetch(
+    async () => new Response('fail', { status: 500 }),
+    async () => {
+      await expect(exportGroupExcel('g-1', '')).rejects.toThrow('Error al exportar el archivo Excel');
+    },
+  );
+
+  await withMockFetch(
+    async (url) => {
+      expect(url).toBe('http://localhost:8000/api/v1/excel/template');
+      return new Response(new Blob(['tpl']), { status: 200 });
+    },
+    async () => {
+      const tpl = await downloadExcelTemplate();
+      expect(tpl.filename).toBe('plantilla-santa-secreto.xlsx');
+    },
+  );
+
+  await withMockFetch(
+    async () => new Response('err', { status: 500 }),
+    async () => {
+      await expect(downloadExcelTemplate()).rejects.toThrow('Error al descargar la plantilla Excel');
+    },
+  );
+
+  const file = new File(['abc'], 'lista.xlsx', {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  await withMockFetch(
+    async (url, init) => {
+      expect(url).toBe('http://localhost:8000/api/v1/groups/g-1/import');
+      expect(init.method).toBe('POST');
+      expect(init.headers['X-Admin-Passcode']).toBe('admin123');
+      expect(init.body).toBeInstanceOf(FormData);
+      return new Response(
+        JSON.stringify({ message: 'Importado', created_count: 3, updated_count: 0, total_imported: 3 }),
+        { status: 200 },
+      );
+    },
+    async () => {
+      const res = await importGroupExcel('g-1', file, 'admin123');
+      expect(res.created_count).toBe(3);
+    },
+  );
+
+  await withMockFetch(
+    async () => new Response(JSON.stringify({ detail: 'Fila 2 inválida' }), { status: 400 }),
+    async () => {
+      await expect(importGroupExcel('g-1', file, 'admin123')).rejects.toThrow('Fila 2 inválida');
+    },
+  );
+
+  await withMockFetch(
+    async () => new Response('boom', { status: 500 }),
+    async () => {
+      await expect(importGroupExcel('g-1', file, '')).rejects.toThrow('Error al importar el archivo Excel');
+    },
+  );
+
+  // triggerFileDownload creates object URL, clicks anchor, and revokes URL
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = () => 'blob:mock';
+  URL.revokeObjectURL = () => {};
+  try {
+    triggerFileDownload(new Blob(['x']), 'test.xlsx');
+  } finally {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+  }
 });

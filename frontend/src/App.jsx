@@ -5,6 +5,8 @@ import RegisterModal from './components/RegisterModal';
 import EditParticipantModal from './components/EditParticipantModal';
 import DeleteParticipantModal from './components/DeleteParticipantModal';
 import AdminDrawModal from './components/AdminDrawModal';
+import ExportExcelModal from './components/ExportExcelModal';
+import ImportExcelModal from './components/ImportExcelModal';
 import TutorialPage from './components/TutorialPage';
 import { getGroupDetails } from './services/api';
 
@@ -28,6 +30,8 @@ export default function App() {
   const [editingParticipant, setEditingParticipant] = useState(null);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [deletingParticipant, setDeletingParticipant] = useState(null);
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const [isImportOpen, setIsImportOpen] = useState(false);
   const [drawSuccessInfo, setDrawSuccessInfo] = useState(null);
 
   const loadGroup = useCallback(async (id) => {
@@ -145,6 +149,15 @@ export default function App() {
   const handleParticipantRegistered = () => {
     loadGroup(group.group_id);
     setNotification('¡Inscripción confirmada con éxito! 🎁');
+  };
+
+  const handleExportSuccess = (filename) => {
+    setNotification(`📥 Excel descargado: ${filename}`);
+  };
+
+  const handleImportSuccess = (result) => {
+    loadGroup(group.group_id);
+    setNotification(`📤 ${result.message}`);
   };
 
   // Helper to resolve exclusion participant IDs to their names
@@ -284,28 +297,50 @@ export default function App() {
                   </p>
                 </div>
 
-                <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
                   {group.status === 'OPEN' ? (
                     <>
                       <button className="btn-festive" onClick={() => setIsRegisterOpen(true)}>
                         👤 Inscribirme en este Grupo
                       </button>
+                      <button className="btn-secondary" onClick={() => setIsImportOpen(true)}>
+                        📤 Importar Excel
+                      </button>
+                      {(group.participants?.length || 0) > 0 && (
+                        <button className="btn-excel" onClick={() => setIsExportOpen(true)}>
+                          📥 Exportar Excel
+                        </button>
+                      )}
                       <button className="btn-gold" onClick={() => setIsAdminDrawOpen(true)}>
                         🎲 Realizar Sorteo
                       </button>
                     </>
                   ) : group.status === 'DRAW_PARTIAL' ? (
-                    <button className="btn-gold" onClick={() => setIsAdminDrawOpen(true)}>
-                      🔁 Reintentar Envío de Correos
-                    </button>
+                    <>
+                      <button className="btn-gold" onClick={() => setIsAdminDrawOpen(true)}>
+                        🔁 Reintentar Envío de Correos
+                      </button>
+                      {(group.participants?.length || 0) > 0 && (
+                        <button className="btn-excel" onClick={() => setIsExportOpen(true)}>
+                          📥 Exportar Excel
+                        </button>
+                      )}
+                    </>
                   ) : group.status === 'DRAWING' ? (
                     <div style={{ padding: '12px 20px', background: 'rgba(245,158,11,0.15)', border: '1px solid #f59e0b', borderRadius: '12px', color: '#fbbf24', fontSize: '0.95rem', fontWeight: '600' }}>
                       ⏳ El sorteo está en proceso, actualiza en unos segundos
                     </div>
                   ) : (
-                    <div style={{ padding: '12px 20px', background: 'rgba(34,197,94,0.15)', border: '1px solid #22c55e', borderRadius: '12px', color: '#4ade80', fontSize: '0.95rem', fontWeight: '600' }}>
-                      ✅ El sorteo fue realizado y los correos han sido enviados
-                    </div>
+                    <>
+                      <div style={{ padding: '12px 20px', background: 'rgba(34,197,94,0.15)', border: '1px solid #22c55e', borderRadius: '12px', color: '#4ade80', fontSize: '0.95rem', fontWeight: '600' }}>
+                        ✅ El sorteo fue realizado y los correos han sido enviados
+                      </div>
+                      {(group.participants?.length || 0) > 0 && (
+                        <button className="btn-excel" onClick={() => setIsExportOpen(true)}>
+                          📥 Exportar Excel
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -340,8 +375,15 @@ export default function App() {
 
               {(!group.participants || group.participants.length === 0) ? (
                 <div style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
-                  <p style={{ fontSize: '1.1rem', marginBottom: '12px' }}>Aún no hay participantes inscritos en este grupo.</p>
-                  <button className="btn-festive" onClick={() => setIsRegisterOpen(true)}>Sé el primero en inscribirte</button>
+                  <p style={{ fontSize: '1.1rem', marginBottom: '16px' }}>Aún no hay participantes inscritos en este grupo.</p>
+                  <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                    <button className="btn-festive" onClick={() => setIsRegisterOpen(true)}>Sé el primero en inscribirte</button>
+                    {group.status === 'OPEN' && (
+                      <button className="btn-secondary" onClick={() => setIsImportOpen(true)}>
+                        📤 Importar desde Excel
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '18px' }}>
@@ -475,6 +517,22 @@ export default function App() {
             groupId={group.group_id} 
             groupStatus={group.status}
             onDrawSuccess={handleDrawSuccess} 
+          />
+
+          <ExportExcelModal
+            isOpen={isExportOpen}
+            onClose={() => setIsExportOpen(false)}
+            groupId={group.group_id}
+            groupName={group.name}
+            groupStatus={group.status}
+            onExportSuccess={handleExportSuccess}
+          />
+
+          <ImportExcelModal
+            isOpen={isImportOpen}
+            onClose={() => setIsImportOpen(false)}
+            groupId={group.group_id}
+            onImportSuccess={handleImportSuccess}
           />
         </>
       )}
