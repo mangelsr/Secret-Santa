@@ -98,7 +98,7 @@ export default function ImportExcelModal({
           }}
         >
           <p style={{ marginBottom: '10px' }}>
-            Sube un archivo <strong>.xlsx</strong> (por ejemplo, el descargado del año anterior) con las columnas <code>Nombre</code>, <code>Email</code> y <code>Exclusiones</code> (correos separados por coma). Si un correo ya existe en el grupo, se actualizarán sus datos y exclusiones.
+            Sube un archivo <strong>.xlsx</strong> (por ejemplo, el descargado del año anterior) con las columnas <code>Nombre</code>, <code>Email</code> y <code>Exclusiones</code> (nombres o correos separados por coma). Si un correo ya existe en el grupo, se actualizarán sus datos y exclusiones.
           </p>
           <button
             type="button"

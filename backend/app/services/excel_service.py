@@ -26,6 +26,7 @@ _EXCLUSION_HEADERS = {
     "excluded",
     "exclusiones (emails)",
     "exclusiones emails",
+    "exclusiones (nombres)",
 }
 
 
@@ -77,7 +78,7 @@ def _add_instructions_sheet(wb: Workbook) -> None:
         ("Email", "Correo electrónico único del participante (obligatorio)."),
         (
             "Exclusiones",
-            "Correos electrónicos (o nombres únicos) de personas a las que NO debe regalar, separados por coma (,). Ejemplo: ana@ejemplo.com, luis@ejemplo.com",
+            "Nombres (o correos electrónicos) de las personas a las que NO debe regalar, separados por coma (,). Ejemplo: Ana García, Luis Pérez",
         ),
         (
             "Sorteo del año anterior",
@@ -135,6 +136,12 @@ def generate_participants_workbook(
     _style_header_row(ws, ["Nombre", "Email", "Exclusiones"])
 
     part_by_id = {p["participant_id"]: p for p in participants}
+    name_counts: Dict[str, int] = {}
+    for p in participants:
+        norm_name = _normalize_text(str(p.get("name", "")))
+        if norm_name:
+            name_counts[norm_name] = name_counts.get(norm_name, 0) + 1
+
     assignment_by_giver: Dict[str, str] = {}
     if assignments:
         for assignment in assignments:
@@ -156,15 +163,21 @@ def generate_participants_workbook(
             excluded_ids.add(assignment_by_giver[pid])
         excluded_ids.discard(pid)
 
-        excluded_emails = sorted(
-            {
-                str(part_by_id[ex_id]["email"]).strip()
-                for ex_id in excluded_ids
-                if ex_id in part_by_id and part_by_id[ex_id].get("email")
-            },
-            key=str.lower,
-        )
-        exclusions_str = ", ".join(excluded_emails)
+        excluded_labels: Set[str] = set()
+        for ex_id in excluded_ids:
+            if ex_id not in part_by_id:
+                continue
+            target = part_by_id[ex_id]
+            target_name = str(target.get("name", "")).strip()
+            target_email = str(target.get("email", "")).strip()
+            norm_target_name = _normalize_text(target_name)
+            # Show name for readability; fall back to email only when duplicate names would be ambiguous on re-import
+            if target_name and name_counts.get(norm_target_name, 0) == 1:
+                excluded_labels.add(target_name)
+            elif target_email:
+                excluded_labels.add(target_email)
+
+        exclusions_str = ", ".join(sorted(excluded_labels, key=str.lower))
 
         _set_text_cell(ws, row_idx, 1, name)
         _set_text_cell(ws, row_idx, 2, email)

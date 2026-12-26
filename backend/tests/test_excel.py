@@ -74,17 +74,45 @@ def test_generate_participants_workbook_merges_draw_exclusions_and_prevents_form
     wb = load_workbook(BytesIO(xlsx_bytes), data_only=False)
     ws = wb["Participantes"]
 
-    # Sorted by name: =Ana, Bob, Carlos
+    # Sorted by name: =Ana, Bob, Carlos (exclusions exported by name)
     assert ws.cell(2, 1).value == "=Ana"
     assert ws.cell(2, 1).data_type == "s"
     assert ws.cell(2, 2).value == "ana@example.com"
-    assert ws.cell(2, 3).value == "bob@example.com, carlos@example.com"
+    assert ws.cell(2, 3).value == "Bob, Carlos"
 
     assert ws.cell(3, 1).value == "Bob"
-    assert ws.cell(3, 3).value == "ana@example.com"
+    assert ws.cell(3, 3).value == "=Ana"
 
     assert ws.cell(4, 1).value == "Carlos"
-    assert ws.cell(4, 3).value == "ana@example.com, bob@example.com"
+    assert ws.cell(4, 3).value == "=Ana, Bob"
+
+
+def test_generate_participants_workbook_falls_back_to_email_for_duplicate_names():
+    participants = [
+        {
+            "participant_id": "p1",
+            "name": "Juan",
+            "email": "juan1@example.com",
+            "excluded_participant_ids": ["p2", "p3"],
+        },
+        {
+            "participant_id": "p2",
+            "name": "Juan",
+            "email": "juan2@example.com",
+            "excluded_participant_ids": [],
+        },
+        {
+            "participant_id": "p3",
+            "name": "Maria",
+            "email": "maria@example.com",
+            "excluded_participant_ids": [],
+        },
+    ]
+    xlsx_bytes = generate_participants_workbook("Navidad", participants)
+    wb = load_workbook(BytesIO(xlsx_bytes))
+    ws = wb["Participantes"]
+    # Duplicate "Juan" falls back to email while unique "Maria" stays as name
+    assert ws.cell(2, 3).value == "juan2@example.com, Maria"
 
 
 def test_parse_participants_workbook_supports_forward_refs_aliases_and_upsert():
@@ -250,14 +278,14 @@ def test_excel_routes_end_to_end_next_year_workflow():
             == 401
         )
 
-        # Export while OPEN only has prior exclusions
+        # Export while OPEN only has prior exclusions (shown by name)
         open_export = client.get(
             f"/api/v1/groups/{g1_id}/export",
             headers={"X-Admin-Passcode": "admin123"},
         )
         assert open_export.status_code == 200
         wb_open = load_workbook(BytesIO(open_export.content))
-        assert wb_open["Participantes"].cell(2, 3).value == "bob@example.com"
+        assert wb_open["Participantes"].cell(2, 3).value == "Bob"
 
         # DRAWING status blocks export with 409
         fake_db.groups[g1_id]["status"] = "DRAWING"
